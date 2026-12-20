@@ -267,6 +267,15 @@ function placeDino(u) {
   }
   Object.assign(u, nodePos(u.node)); u.prev = null; u.to = nextNode(u);
 }
+// after a chase, walk back to the nearest street crossing it can reach without bumping into buildings
+function rejoinStreets(u) {
+  const all = [];
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) if (!(i === 0 && (j === 1 || j === 2))) all.push([i, j]);
+  all.sort((a, b) => d2(nodePos(a), u) - d2(nodePos(b), u));
+  const clear = n => { const q = nodePos(n); for (let k = 1; k <= 12; k++) { const c = { x: u.x + (q.x - u.x) * k / 12, y: u.y + (q.y - u.y) * k / 12 }; if (L.solids.some(s => hit(c, s, 10))) return false; } return true; };
+  const n = all.find(clear) || all[0];
+  u.node = n; u.to = n; u.prev = null; u.off = true; u.stuck = 0;
+}
 function banner(text, t = 2.4) { if (L) L.banners.push({ text, t, t0: t }); }
 function say(p, text, col = '#fff') { if (p.sayT > 0) return; L.floats.push({ x: p.x, y: p.y - 30, text, t: 1.5, col }); p.sayT = 1.4; }
 
@@ -375,25 +384,36 @@ function catchPlayer(u, p) {
 function updateUfo(u, dt) {
   u.bob += dt;
   if (u.state === 'beam') { u.t -= dt; if (u.t <= 0) { u.state = 'patrol'; ufoTarget(u); } return; }
-  if (u.state === 'alert') {
-    u.t -= dt; const p = u.prey;
-    if (p.state !== 'play' || isHidden(p) || d2(p, u) > (u.r + 8) ** 2) {
-      if (level >= 2 && p.state === 'play') { u.state = 'search'; u.seek = { x: p.x, y: p.y }; u.t = 4; }
-      else { u.state = 'patrol'; ufoTarget(u); }
-      return;
+  if (u.state === 'alert') { // it saw someone: a short roar, then it CHASES them
+    const p = u.prey; u.t -= dt; u.chaseT -= dt;
+    const gone = p.state !== 'play' || isHidden(p) || p.shield > 0 || d2(p, u) > (u.r * 2.2) ** 2 || u.chaseT <= 0;
+    if (gone) {
+      if (p.state === 'play' && u.chaseT > 0) say(p, 'Phew! It lost you 😅', '#bfffcf');
+      if (level >= 2 && p.state === 'play') { u.state = 'search'; u.seek = { x: p.x, y: p.y }; u.t = 3; }
+      else u.state = 'patrol';
+      rejoinStreets(u); return;
     }
-    if (u.t <= 0) catchPlayer(u, p);
+    if (d2(p, u) < 24 * 24) { catchPlayer(u, p); rejoinStreets(u); return; }
+    if (u.t <= 0) { // run at the player; a little slower than you, unless you are cold and slowed
+      const sp = 150 * Math.min(.92, .78 + level * .02), dx = p.x - u.x, dy = p.y - u.y, d = Math.hypot(dx, dy) || 1;
+      move(u, dx / d * sp * dt, dy / d * sp * dt, 12);
+    }
     return;
   }
   const sp = u.speed * (u.state === 'search' ? 1.3 : 1);
   const goal = nodePos(u.to), dx = goal.x - u.x, dy = goal.y - u.y, d = Math.hypot(dx, dy);
-  if (d <= sp * dt) { u.x = goal.x; u.y = goal.y; u.prev = u.node; u.node = u.to; u.to = nextNode(u); }
+  if (d <= sp * dt) { u.x = goal.x; u.y = goal.y; u.prev = u.node; u.node = u.to; u.to = nextNode(u); u.off = false; u.stuck = 0; }
+  else if (u.off) { // walking back to the streets after a chase
+    const ox = u.x, oy = u.y; move(u, dx / d * sp * dt, dy / d * sp * dt, 12);
+    u.stuck = Math.hypot(u.x - ox, u.y - oy) < sp * dt * .3 ? (u.stuck || 0) + dt : 0;
+    if (u.stuck > 1.2) { u.x = goal.x; u.y = goal.y; u.stuck = 0; }
+  }
   else { u.x += dx / d * sp * dt; u.y += dy / d * sp * dt; }
   if (u.state === 'search') { u.t -= dt; if (u.t <= 0) { u.state = 'patrol'; ufoTarget(u); } }
   for (const p of P) {
     if (p.state !== 'play' || p.shield > 0 || isHidden(p)) continue;
     if (d2(p, u) < u.r * u.r && !L.ufos.some(o => o !== u && o.prey === p && o.state === 'alert')) {
-      u.state = 'alert'; u.t = level <= 2 ? .9 : .65; u.prey = p; fx('alert'); say(p, 'HIDE! 😱', '#ff8a7a'); break;
+      u.state = 'alert'; u.t = level <= 2 ? .6 : .4; u.chaseT = 6; u.prey = p; fx('alert'); say(p, 'RUN! 😱', '#ff8a7a'); break;
     }
   }
 }
@@ -1314,8 +1334,9 @@ function makePlayerMesh(col) {
   return { grp, ch, box };
 }
 
+const DINO_SIZE = .65; // 1 = big T-rex, smaller numbers = smaller dinos
 function makeDino() {
-  const grp = new THREE.Group(); R3.world.add(grp);
+  const grp = new THREE.Group(); R3.world.add(grp); grp.scale.setScalar(DINO_SIZE);
   const body = lam('#4a2370'), dark = lam('#26113d'), belly = lam('#7b5a8e'), bone = lam('#f1e9d2'), S = new THREE.SphereGeometry(1, 18, 14);
   const spikeM = new THREE.MeshBasicMaterial({ color: '#8dff3a' }), mouthM = new THREE.MeshBasicMaterial({ color: '#8a0019' });
   const eyeM = new THREE.MeshBasicMaterial({ color: '#ffd21a' }), claw = new THREE.ConeGeometry(.06, .24, 6), tooth = new THREE.ConeGeometry(.045, .18, 5);
@@ -1410,9 +1431,9 @@ function sync3D(dt) {
     const moving = Math.hypot(mx, my) > .02, hot = u.state === 'alert' || u.state === 'beam';
     if (moving) d.want = Math.atan2(my, mx);
     d.ang = lerpAngle(d.ang, d.want ?? d.ang, 1 - Math.exp(-7 * dt));
-    if (moving && !hot) d.ph += dt * 7;
+    if (moving) d.ph += dt * (hot ? 13 : 7); // runs when chasing
     d.grp.visible = d.zone.visible = true;
-    d.grp.position.set(U(u.x), Math.abs(Math.sin(d.ph)) * .08, U(u.y)); d.grp.rotation.y = -d.ang;
+    d.grp.position.set(U(u.x), Math.abs(Math.sin(d.ph)) * (hot ? .12 : .06), U(u.y)); d.grp.rotation.y = -d.ang;
     d.legs[0].rotation.z = Math.sin(d.ph) * .45; d.legs[1].rotation.z = -Math.sin(d.ph) * .45;
     // jaw hangs a little open and snaps wide when it roars; head rears up and shakes
     d.jaw.rotation.z = hot ? -.6 - Math.sin(clock * 22) * .15 : -.1 - Math.sin(clock * 2.3 + i) * .06;
@@ -1532,7 +1553,7 @@ function drawViews() {
       if (p === me || p.state !== 'play') continue;
       const s = proj(cam, v, p.x, 1.45, p.y); if (s) txt(`P${p.id + 1}`, s.x, s.y, 14, p.color, 'center', '#111');
     }
-    for (const u of L.ufos) if (u.state === 'alert') { const s = proj(cam, v, u.x, 4.4, u.y); if (s) txt('ROAR!', s.x, s.y, 28 * small, '#ff4040', 'center', '#fff'); }
+    for (const u of L.ufos) if (u.state === 'alert') { const s = proj(cam, v, u.x, 4.4 * DINO_SIZE + .3, u.y); if (s) txt('ROAR!', s.x, s.y, 28 * small, '#ff4040', 'center', '#fff'); }
     const pu = L.puppy;
     if (pu.state === 'lost' && Math.floor(pu.t * 1.5) % 3 === 0) { const s = proj(cam, v, pu.x, .95, pu.y); if (s) txt('Help! 🐾', s.x, s.y, 13, '#fff', 'center', '#333'); }
     if (me) {
