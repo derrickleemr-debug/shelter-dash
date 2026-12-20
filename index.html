@@ -12,6 +12,7 @@
   canvas{display:block;touch-action:none;user-select:none;-webkit-user-select:none}
   #c{position:absolute;left:0;top:0}
 </style>
+<!-- PORTAL_SDK -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
@@ -34,7 +35,60 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+// ===== portal layer: Playgama Bridge when build.mjs injected it, otherwise plain local play
+const Portal = (() => {
+  let pg = null, kind = 'local', adBusy = false, pgWait = null;
+  const saved = {}, holds = new Set();
+  function hold(on) { const b = holds.size; if (on) holds.add('ad'); else holds.delete('ad'); if (!b && holds.size) api.onAdStart(); else if (b && !holds.size) api.onAdEnd(); }
+  function adState(st) {
+    if (st === 'opened') hold(true);
+    if (st === 'closed' || st === 'failed') hold(false);
+    const w = pgWait; if (!w) return;
+    if (st === 'opened') w.opened = true;
+    if (st === 'closed' || st === 'failed') w.done(st);
+  }
+  const api = {
+    onAdStart() {}, onAdEnd() {}, onMuteChange() {}, onPause() {},
+    portalMuted: false, platformPaused: false,
+    get kind() { return kind; },
+    async init(keys) {
+      try {
+        if (!window.bridge || typeof window.bridge.initialize !== 'function') return kind;
+        pg = window.bridge; await pg.initialize(); kind = 'playgama';
+        const E = pg.EVENT_NAME;
+        api.portalMuted = !pg.platform.isAudioEnabled;
+        pg.platform.on(E.AUDIO_STATE_CHANGED, on => { api.portalMuted = !on; api.onMuteChange(); });
+        pg.platform.on(E.PAUSE_STATE_CHANGED, p => { api.platformPaused = !!p; api.onPause(api.platformPaused); });
+        pg.advertisement.on(E.INTERSTITIAL_STATE_CHANGED, adState);
+        try { const v = await pg.storage.get(keys); keys.forEach((k, i) => { const x = v ? v[i] : null; saved[k] = x == null ? null : String(x); }); } catch (e) { console.warn('[portal] storage read failed', e); }
+      } catch (e) { console.warn('[portal] Bridge init failed, playing local', e); kind = 'local'; pg = null; }
+      return kind;
+    },
+    send(msg) { try { if (pg) (window.bridge || pg).platform.sendMessage(msg); } catch (e) {} },
+    // between levels; Bridge paces interstitials itself (playgama-bridge-config.json)
+    midgame() {
+      if (!pg || adBusy) return Promise.resolve();
+      adBusy = true;
+      return new Promise(res => {
+        const w = { opened: false };
+        const dog = setTimeout(() => { if (!w.opened) w.done('failed'); }, 3000);
+        w.done = () => { if (pgWait !== w) return; pgWait = null; clearTimeout(dog); adBusy = false; res(); };
+        pgWait = w;
+        try { (window.bridge || pg).advertisement.showInterstitial(); } catch (e) { w.done('failed'); }
+      });
+    },
+    getItem(k) { if (kind === 'playgama') return k in saved ? saved[k] : null; try { return localStorage.getItem(k); } catch (e) { return null; } },
+    setItem(k, v) {
+      v = String(v);
+      if (kind === 'playgama') { saved[k] = v; try { (window.bridge || pg).storage.set([k], [v]).catch(() => {}); } catch (e) {} return; }
+      try { localStorage.setItem(k, v); } catch (e) {}
+    },
+  };
+  return api;
+})();
+const SAVE_KEYS = ['shelterdash_best', 'shelterdash_muted'];
+let adActive = false;
+const store = { get: k => Portal.getItem(k), set: (k, v) => Portal.setItem(k, v) };
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.random() * a.length | 0];
 const d2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -45,7 +99,7 @@ const inRect = (p, r, m = 0) => p.x > r.x - m && p.x < r.x + r.w + m && p.y > r.
 let ac = null, muted = store.get('shelterdash_muted') === '1';
 function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) {} }
 function sfx(f, d = 0.12, type = 'square', v = 0.06, f2 = null, delay = 0) {
-  if (muted || !ac) return;
+  if (!ac) return;
   try {
     const t0 = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t0);
@@ -54,7 +108,7 @@ function sfx(f, d = 0.12, type = 'square', v = 0.06, f2 = null, delay = 0) {
     o.connect(gn).connect(ac.destination); o.start(t0); o.stop(t0 + d + 0.02);
   } catch (e) {}
 }
-const S = {
+const SYN = {
   whack: () => { sfx(520, .06, 'square', .08, 180); sfx(110, .25, 'sawtooth', .06, 300, .06); },
   pick: () => { sfx(660, .08, 'square', .05); sfx(990, .1, 'square', .05, null, .06); },
   alert: () => { sfx(190, .45, 'sawtooth', .08, 70); sfx(260, .4, 'square', .03, 90); },
@@ -68,6 +122,26 @@ const S = {
   woof: () => { sfx(500, .08, 'square', .05, 300); sfx(520, .08, 'square', .05, 300, .12); },
   click: () => sfx(700, .05, 'square', .04),
 };
+const SND = { useFiles: false, files: {} };
+const silent = () => muted || adActive || Portal.portalMuted || Portal.platformPaused || document.hidden;
+function loadSfxFiles() {
+  SND.useFiles = true; unlockAudio();
+  Object.keys(SYN).forEach(k => fetch('sfx/' + k + '.mp3').then(r => r.arrayBuffer()).then(b => new Promise((ok, no) => (ac || (unlockAudio(), ac)).decodeAudioData(b, ok, no))).then(buf => { SND.files[k] = buf; }).catch(e => console.warn('[sfx]', k, e)));
+}
+const S = {};
+Object.keys(SYN).forEach(k => {
+  S[k] = () => {
+    if (silent() || !ac) return;
+    if (!SND.useFiles) return SYN[k]();
+    const b = SND.files[k]; if (!b) return;
+    try { const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination); src.start(); } catch (e) {}
+  };
+});
+// tools/sfx.html records each recipe through an OfflineAudioContext
+async function renderSfx(k) {
+  const real = ac; ac = new OfflineAudioContext(1, 44100 * 2.5, 44100);
+  try { SYN[k](); return (await ac.startRendering()).getChannelData(0); } finally { ac = real; }
+}
 
 // ===== items
 const ITEMS = {
@@ -499,12 +573,17 @@ function finishLevel() {
     L.score += Math.floor(L.time) * 2;
     totalScore += L.score; L.banked = true;
     best = Math.max(best, level + 1); store.set('shelterdash_best', best);
-    mode = 'win'; fx('win');
-  } else { mode = 'lose'; fx('lose'); }
+    mode = 'win'; fx('win'); Portal.send('level_completed');
+  } else { mode = 'lose'; fx('lose'); Portal.send('level_failed'); }
 }
 
 function startGame() {
-  level = startLevel; totalScore = 0; makeLevel(); mode = 'play'; clock = 0;
+  level = startLevel; totalScore = 0; makeLevel(); mode = 'play'; clock = 0; Portal.send('level_started');
+}
+// an ad may show between levels (not for online guests: their host decides when the next level starts)
+async function afterAd(fn) {
+  if (net.role !== 'guest' && Portal.kind === 'playgama') await Portal.midgame();
+  fn(); Portal.send('level_started');
 }
 
 // ===== online play (peer-to-peer via PeerJS). The host's browser runs the game; friends send their keys and get the world back.
@@ -1127,7 +1206,7 @@ function drawEnd() {
     txt('Tip: hide in bushes and grab 🍎 + 💧 on the way!', W / 2, 340, 20, '#dfe6ff');
     if (net.role === 'guest') guestWait(460);
     else {
-      button(W / 2 - 250, 440, 240, 64, '↻ TRY AGAIN', () => { makeLevel(); mode = 'play'; }, { on: true, col: '#ffcf3f', size: 26 });
+      button(W / 2 - 250, 440, 240, 64, '↻ TRY AGAIN', () => retryLevel(), { on: true, col: '#ffcf3f', size: 26 });
       button(W / 2 + 10, 440, 240, 64, 'MENU', () => toMenu(), { size: 26 });
     }
   }
@@ -1144,7 +1223,9 @@ function drawPause() {
   button(W / 2 - 150, 410, 300, 60, 'MENU', () => toMenu());
 }
 
-function nextLevel() { level++; makeLevel(); mode = 'play'; }
+let adWait = false;
+function nextLevel() { if (adWait) return; adWait = true; afterAd(() => { adWait = false; level++; makeLevel(); mode = 'play'; }); }
+function retryLevel() { if (adWait) return; adWait = true; afterAd(() => { adWait = false; makeLevel(); mode = 'play'; }); }
 function toMenu() { netClose(); showCode(false); mode = 'menu'; nPlayersMenuDemo(); }
 function togglePause() { if (mode === 'play') mode = 'pause'; else if (mode === 'pause') mode = 'play'; }
 function nPlayersMenuDemo() { const n = nPlayers, lv = level; level = 3; makeLevel(); P = []; L.banners = []; level = lv; nPlayers = n; }
@@ -1170,7 +1251,7 @@ function onKey(code) {
   } else if (mode === 'win') {
     if (code === 'Enter' || code === 'Space') nextLevel();
   } else if (mode === 'lose') {
-    if (code === 'Enter' || code === 'Space') { makeLevel(); mode = 'play'; }
+    if (code === 'Enter' || code === 'Space') retryLevel();
     else if (code === 'Escape') toMenu();
   }
 }
@@ -1188,6 +1269,7 @@ addEventListener('resize', () => { if (codeBox.style.display === 'block') showCo
 function toLocal(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / cssScale, y: (e.clientY - r.top) / cssScale }; }
 cv.addEventListener('pointerdown', e => {
   unlockAudio();
+  if (Portal.platformPaused && !adActive) Portal.platformPaused = false;
   const p = toLocal(e);
   if (e.pointerType === 'touch') touch.on = true;
   for (let i = btns.length - 1; i >= 0; i--) { const b = btns[i]; if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { b.fn(); return; } }
@@ -1743,7 +1825,7 @@ function frame(now) {
   const lobby = mode === 'menu' || mode === 'online';
   if (lobby) { clock += dt; L.ufos.forEach(u => updateUfo(u, dt)); }
   else if (net.role === 'guest') guestTick(dt);
-  else if (mode === 'play') updateGame(dt);
+  else if (mode === 'play') { if (!adActive && !Portal.platformPaused) updateGame(dt); }
   else clock += dt * .3;
   if (net.role === 'host' && !lobby && now - net.lastSend > 50) { net.lastSend = now; bcast({ k: 's', s: snap() }); }
   g.setTransform(scale, 0, 0, scale, 0, 0);
@@ -1755,10 +1837,22 @@ function frame(now) {
   else if (mode === 'online') drawOnline();
   else if (mode === 'pause') drawPause();
   else if (mode === 'win' || mode === 'lose') drawEnd();
+  if (adActive) { overlay(.85); txt('Ad playing…', W / 2, H / 2, 30, '#fff'); }
   requestAnimationFrame(frame);
 }
 nPlayersMenuDemo();
-window.__game = { get L() { return L; }, get P() { return P; }, get mode() { return mode; }, net, startGame, hostGame, joinGame, startOnline, setPlayers: n => nPlayers = n };
+window.__game = { get L() { return L; }, get P() { return P; }, get mode() { return mode; }, net, startGame, hostGame, joinGame, startOnline, setPlayers: n => nPlayers = n,
+  Portal, sfxNames: () => Object.keys(SYN), renderSfx, get adActive() { return adActive; } };
+Portal.onAdStart = () => { adActive = true; keys.clear(); };
+Portal.onAdEnd = () => { adActive = false; };
+Portal.init(SAVE_KEYS).then(kind => {
+  if (kind === 'playgama') {
+    muted = store.get('shelterdash_muted') === '1';
+    best = Math.max(1, +store.get('shelterdash_best') || 1);
+    loadSfxFiles();
+  }
+  Portal.send('game_ready');
+});
 requestAnimationFrame(frame);
 </script>
 </body>
