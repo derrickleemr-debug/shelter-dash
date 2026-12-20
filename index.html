@@ -1209,7 +1209,7 @@ const lerpAngle = (a, b, k) => a + ((((b - a) % 6.2832) + 9.4248) % 6.2832 - 3.1
     r.domElement.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
     document.getElementById('wrap').insertBefore(r.domElement, cv);
     const sc = new THREE.Scene(), sky = new THREE.Color('#2d2f63');
-    sc.background = sky; sc.fog = new THREE.Fog(sky, 9, 30);
+    sc.background = sky; sc.fog = new THREE.Fog(sky, 16, 40);
     sc.add(new THREE.HemisphereLight('#c9ccff', '#4a4060', .95));
     const sun = new THREE.DirectionalLight('#ffe0bd', .75); sun.position.set(-8, 20, 6); sc.add(sun);
     const sp = [];
@@ -1273,7 +1273,7 @@ function build3D() {
     const tc = document.createElement('canvas'); tc.width = tc.height = 128;
     const tt = new THREE.CanvasTexture(tc), tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tt, fog: false, depthWrite: false }));
     tag.position.set(cx, h + 3.4, cz); tag.scale.set(2.4, 2.4, 1); W3.add(tag);
-    return { s, bodyM, doorM, sc, st, beamM, tc, tt, last: null };
+    return { s, bodyM, doorM, sc, st, beamM, tc, tt, tag, last: null };
   });
   // trees, bushes, cars, tent
   const trunkG = new THREE.CylinderGeometry(.12, .16, 1.1, 7), crownG = new THREE.SphereGeometry(.75, 12, 9), trunkM = lam('#6b4a2b');
@@ -1412,7 +1412,7 @@ function sync3D(dt) {
   // weather
   const w = L.weather, act = w.state === 'active' && mode !== 'menu' && mode !== 'online';
   R3.rain.visible = act && w.type === 'rain'; R3.snow.visible = act && w.type === 'snow';
-  R3.scene.fog.far = act ? 20 : 30;
+  R3.scene.fog.far = act ? 30 : 40;
   if (R3.rain.visible) {
     const a = R3.rain.geometry.attributes.position, p = a.array;
     for (let i = 0; i < p.length; i += 6) { let y = p[i + 1] - dt * 16; if (y < 0) y += 9; p[i + 1] = y; p[i + 4] = y + .4; }
@@ -1433,6 +1433,7 @@ function viewList() {
   if (ids.length === 2) return ids.map((id, i) => ({ x: i * W / 2, y: HUD, w: W / 2, h: A.h, follow: id, k: i }));
   return [0, 1, 2, 3].map(i => ({ x: (i % 2) * W / 2, y: HUD + (i >> 1) * A.h / 2, w: W / 2, h: A.h / 2, follow: ids[i] ?? -2, k: i }));
 }
+const CAM_DIST = 10, CAM_H = 5.5; // how far behind (metres) and how high the player camera is
 function aimCam(v, dt) {
   const cam = R3.cams[v.k], st = cam.userData, k = 1 - Math.exp(-10 * dt);
   if (v.follow === -1) { const a = clock * .07; cam.position.set(20 + Math.cos(a) * 24, 14, 11 + Math.sin(a) * 24); cam.lookAt(20, 0, 11); return; }
@@ -1447,16 +1448,21 @@ function aimCam(v, dt) {
     }
   }
   st.ang = st.ang === undefined ? p.dir : lerpAngle(st.ang, p.dir, 1 - Math.exp(-6 * dt));
-  const ca = Math.cos(st.ang), sa = Math.sin(st.ang), dist = 3.6;
-  let dd = dist; // pull the camera in when a wall is behind you
+  // camera sits CAM_DIST metres behind the player; it rises over roofs so buildings don't hide you
+  const ca = Math.cos(st.ang), sa = Math.sin(st.ang), dist = CAM_DIST, roof = 5.1, maxH = 13;
+  let dd = dist, ch = CAM_H;
   for (let s = .5; s <= dist; s += .25) {
     const q = { x: p.x - ca * s * T, y: p.y - sa * s * T };
-    if (R3.walls.some(r => inRect(q, r, 6))) { dd = Math.max(.7, s - .35); break; }
+    if (R3.walls.some(r => inRect(q, r, 6))) {
+      const need = 1 + (roof - 1) * dist / s; // height that lets the view pass over this roof
+      if (need <= maxH) ch = Math.max(ch, need);
+      else { dd = Math.max(.7, s - .35); ch = 2.1; break; } // wall right behind you: come in close
+    }
   }
-  const px = U(p.x), pz = U(p.y), want = new THREE.Vector3(px - ca * dd, 1.15 + .95 * dd / dist, pz - sa * dd);
-  if (!st.pos || st.pos.distanceTo(want) > 6) st.pos = want.clone(); else st.pos.lerp(want, k);
+  const px = U(p.x), pz = U(p.y), want = new THREE.Vector3(px - ca * dd, ch, pz - sa * dd);
+  if (!st.pos || st.pos.distanceTo(want) > 14) st.pos = want.clone(); else st.pos.lerp(want, 1 - Math.exp(-5 * dt));
   cam.position.copy(st.pos);
-  cam.lookAt(px + ca * 3, .75, pz + sa * 3);
+  cam.lookAt(px + ca * 2.5, .8, pz + sa * 2.5);
 }
 function render3D(dt) {
   const r = R3.renderer, cs = cssScale;
@@ -1467,6 +1473,8 @@ function render3D(dt) {
   R3.views = viewList();
   for (const v of R3.views) {
     aimCam(v, dt);
+    const cp = R3.cams[v.k].position; // hide a shelter sign when the camera is right next to it
+    for (const o of R3.shel || []) o.tag.visible = o.tag.position.distanceTo(cp) > 5.5;
     const cam = R3.cams[v.k]; cam.aspect = v.w / v.h; cam.updateProjectionMatrix();
     const x = v.x * cs, y = (H - v.y - v.h) * cs, w = v.w * cs, h = v.h * cs;
     r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); r.render(R3.scene, cam);
