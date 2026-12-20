@@ -591,7 +591,45 @@ const net = { role: 'local', peer: null, conns: [], host: null, myId: 0, inputs:
               ready: false, lobby: { you: 1, count: 1 }, lastSend: 0, lastIn: '', lastInT: 0 };
 const PREFIX = 'shelterdash-v1-', CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 function fx(n) { S[n](); if (net.role === 'host') bcast({ k: 'fx', n }); }
-function bcast(m) { for (const c of net.conns) if (c.open) try { c.send(m); } catch (e) {} }
+function bcast(m) {
+  if (net.mp) { try { bridge.multiplayer.send('m', m); } catch (e) {} return; } // one packet to every other player
+  for (const c of net.conns) if (c.open) try { c.send(m); } catch (e) {}
+}
+// Inside the Playgama build online play goes through Playgama's own relay rooms (Bridge multiplayer, 8-character
+// codes), because a game there may only talk to Playgama servers. Each friend becomes a PeerJS-like "conn" object,
+// so the rest of the online code is the same for both.
+const useMP = () => Portal.kind === 'playgama' && !!(window.bridge && bridge.multiplayer && bridge.multiplayer.isSupported);
+const codeLen = () => useMP() ? 8 : 4;
+const codeWord = () => useMP() ? '8-character' : '4-letter';
+let mpWired = false;
+function mpWire() {
+  if (mpWired) return; mpWired = true;
+  const mp = bridge.multiplayer, E = bridge.EVENT_NAME;
+  mp.on(E.MULTIPLAYER_PLAYER_JOINED, pl => { if (net.mp && net.role === 'host' && pl && pl.id !== mp.playerId && !net.mpConns[pl.id]) mpConn(pl.id); });
+  mp.on(E.MULTIPLAYER_PLAYER_LEFT, pl => {
+    if (!net.mp || !pl) return;
+    if (net.role === 'host') { const c = net.mpConns[pl.id]; if (c) { delete net.mpConns[pl.id]; c.open = false; c.h.close && c.h.close(); } }
+    else if (net.role === 'guest' && pl.id === net.mpHost) netError('The host left the game.');
+  });
+  mp.on(E.MULTIPLAYER_MESSAGE_RECEIVED, m => {
+    if (!net.mp || !m || m.type !== 'm') return;
+    if (net.role === 'host') { const c = net.mpConns[m.from]; if (c && c.h.data) c.h.data(m.data); }
+    else if (net.role === 'guest' && m.from === (net.mpHost || mp.hostId)) onGuestData(m.data); // may arrive before joinRoom() resolves
+  });
+  mp.on(E.MULTIPLAYER_ROOM_LEFT, why => { if (!net.mp) return; net.mp = false; if (net.role !== 'local') netError(why === 'connection_lost' ? 'Lost the connection to the room. Check the internet connection.' : 'The room closed.'); });
+}
+function mpConn(id) {
+  const c = { id, open: true, h: {}, on(ev, fn) { this.h[ev] = fn; }, close() { this.open = false; },
+    send(m) { if (this.open) try { bridge.multiplayer.send('m', m, { to: [id] }); } catch (e) {} } };
+  net.mpConns[id] = c; onGuestConn(c); c.h.open && c.h.open();
+}
+function mpErrText(e, code) {
+  const c = e && e.code;
+  if (c === 'MULTIPLAYER_ROOM_NOT_FOUND') return `No room called ${code}. Check the code and try again.`;
+  if (c === 'MULTIPLAYER_ROOM_FULL') return 'That room is full (4 players).';
+  if (c === 'MULTIPLAYER_ROOM_CLOSED') return 'That game has already started. Ask the host for the next round!';
+  return 'Can\'t reach the online server. Check the internet connection.';
+}
 function loadPeer() {
   if (window.Peer) return Promise.resolve();
   return new Promise((res, rej) => {
@@ -609,6 +647,8 @@ function errText(err) {
 }
 function netClose() {
   const old = net.role; net.role = 'local';
+  if (net.mp) { net.mp = false; try { bridge.multiplayer.leaveRoom(); } catch (e) {} }
+  net.mpConns = {}; net.mpHost = null;
   try { net.conns.forEach(c => c.close()); } catch (e) {}
   try { net.host && net.host.close(); } catch (e) {}
   try { net.peer && net.peer.destroy(); } catch (e) {}
@@ -619,6 +659,15 @@ function netError(msg) { netClose(); net.screen = 'error'; net.status = msg; mod
 
 async function hostGame() {
   netClose(); mode = 'online'; net.role = 'host'; net.screen = 'hosting'; net.status = 'Making a room…';
+  if (useMP()) {
+    mpWire(); net.mp = true; net.mpConns = {};
+    try {
+      const code = await bridge.multiplayer.createRoom({ maxPlayers: 4, isVisible: false });
+      if (net.role !== 'host' || !net.mp) return;
+      net.code = code; net.ready = true; net.status = 'Tell your friends this code!';
+    } catch (e) { if (net.role === 'host') netError(mpErrText(e)); }
+    return;
+  }
   try { await loadPeer(); } catch (e) { return netError('Could not load online play. Check the internet connection.'); }
   if (net.role !== 'host') return;
   const open = n => {
@@ -665,13 +714,26 @@ function startOnline() {
   net.conns = net.conns.filter(c => c.open);
   net.conns.forEach((c, i) => { c.pid = i + 1; c.send({ k: 'start', id: i + 1 }); });
   nPlayers = 1 + net.conns.length; net.inputs = []; net.leftIds = new Set(); net.myId = 0;
+  if (net.mp) try { bridge.multiplayer.setRoomOpen(false); } catch (e) {}
   startGame();
 }
 
 async function joinGame(raw) {
-  const code = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
-  if (code.length !== 4) { net.status = 'Type the 4-letter code from the host.'; return; }
+  const code = String(raw || '').toUpperCase().replace(useMP() ? /[^0-9A-Z]/g : /[^A-Z]/g, '');
+  if (code.length !== codeLen()) { net.status = `Type the ${codeWord()} code from the host.`; return; }
   net.status = 'Looking for room ' + code + '…';
+  if (useMP()) {
+    netClose(); net.role = 'guest'; net.code = code; net.screen = 'joining'; net.status = 'Looking for room ' + code + '…';
+    mpWire(); net.mp = true;
+    try {
+      await bridge.multiplayer.joinRoom(code);
+      if (net.role !== 'guest' || !net.mp) return;
+      net.mpHost = bridge.multiplayer.hostId;
+      net.host = { open: true, close() { this.open = false; }, send(m) { try { bridge.multiplayer.send('m', m, { to: 'host' }); } catch (e) {} } };
+      net.screen = 'joined'; net.status = 'You\'re in! Waiting for the host to start…'; showCode(false);
+    } catch (e) { if (net.role === 'guest') netError(mpErrText(e, code)); }
+    return;
+  }
   try { await loadPeer(); } catch (e) { return netError('Could not load online play. Check the internet connection.'); }
   netClose(); net.role = 'guest'; net.code = code; net.screen = 'joining'; net.status = 'Looking for room ' + code + '…';
   const peer = new Peer(); net.peer = peer;
@@ -772,7 +834,8 @@ function showCode(on) {
   codeBox.style.display = on ? 'block' : 'none';
   if (!on) { codeBox.blur(); return; }
   const r = cv.getBoundingClientRect(), s = cssScale;
-  Object.assign(codeBox.style, { left: r.left + (W / 2 - 150) * s + 'px', top: r.top + 330 * s + 'px', width: 300 * s + 'px', height: 74 * s + 'px', fontSize: 40 * s + 'px' });
+  const bw = codeLen() > 4 ? 460 : 300;
+  Object.assign(codeBox.style, { left: r.left + (W / 2 - bw / 2) * s + 'px', top: r.top + 330 * s + 'px', width: bw * s + 'px', height: 74 * s + 'px', fontSize: 40 * s + 'px' });
 }
 
 // ===== drawing helpers
@@ -1129,7 +1192,7 @@ function drawMenu() {
   txt('Up to 4 players, each on their own device.', 935, 258, 17, '#dfe6ff');
   button(690, 285, 250, 100, '🏠 Host a game', () => { S.click(); openOnline(); hostGame(); }, { on: true, col: '#5bf08a', size: 26 });
   button(950, 285, 250, 100, '🔑 Join a game', () => { S.click(); openJoin(); }, { on: true, col: '#ffcf3f', size: 26 });
-  txt('Host gets a 4-letter room code — friends type it to join.', 935, 410, 16, '#fff');
+  txt(`Host gets a ${codeWord()} room code — friends type it to join.`, 935, 410, 16, '#fff');
   txt('Controls: WASD or Arrows + Space  •  🎮 gamepad  •  touch', 935, 442, 16, '#aab4dd');
   g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(700, 470, 470, 2);
   txt('No one online? Practise alone:', 935, 500, 18, '#fff');
@@ -1141,7 +1204,7 @@ function drawMenu() {
   txt('Ask a grown-up before playing online with new people!', 935, 610, 15, '#aab4dd');
   txt(`H = host • J = join • Enter = solo • M = sound ${muted ? 'off' : 'on'}`, W / 2, H - 50, 16, '#aab4dd');
 }
-function openJoin() { mode = 'online'; net.screen = 'joining'; net.status = ''; codeBox.value = ''; showCode(true); setTimeout(() => codeBox.focus(), 50); }
+function openJoin() { codeBox.maxLength = codeLen(); mode = 'online'; net.screen = 'joining'; net.status = ''; codeBox.value = ''; showCode(true); setTimeout(() => codeBox.focus(), 50); }
 function openOnline() { mode = 'online'; net.screen = 'choose'; net.status = ''; }
 function drawOnline() {
   overlay(.7);
@@ -1152,12 +1215,12 @@ function drawOnline() {
   if (sc === 'choose') {
     button(W / 2 - 340, 250, 320, 110, '🏠 Host a game', () => { S.click(); hostGame(); }, { on: true, col: '#5bf08a', size: 30 });
     button(W / 2 + 20, 250, 320, 110, '🔑 Join a game', () => { S.click(); openJoin(); }, { on: true, col: '#ffcf3f', size: 30 });
-    txt('Host: you get a 4-letter room code to share.', W / 2, 410, 20, '#fff');
+    txt(`Host: you get a ${codeWord()} room code to share.`, W / 2, 410, 20, '#fff');
     txt('Join: type the code your friend tells you.', W / 2, 446, 20, '#fff');
     txt('Up to 4 players. Ask a grown-up before playing online with new people!', W / 2, 500, 17, '#aab4dd');
   } else if (sc === 'hosting') {
     txt('Your room code', W / 2, 225, 22, '#dfe6ff');
-    txt(net.ready ? net.code.split('').join(' ') : '· · · ·', W / 2, 285, 76, '#ffd23f', 'center', '#2b1b55');
+    txt(net.ready ? net.code.split('').join(' ') : '· · · ·', W / 2, 285, net.code.length > 4 ? 56 : 76, '#ffd23f', 'center', '#2b1b55');
     txt(net.status, W / 2, 345, 19, '#9fd0ff');
     for (let i = 0; i < 4; i++) {
       const x = W / 2 - 330 + i * 168, y = 380, on = i === 0 || i <= net.conns.length;
@@ -1827,7 +1890,8 @@ function frame(now) {
   else if (net.role === 'guest') guestTick(dt);
   else if (mode === 'play') { if (!adActive && !Portal.platformPaused) updateGame(dt); }
   else clock += dt * .3;
-  if (net.role === 'host' && !lobby && now - net.lastSend > 50) { net.lastSend = now; bcast({ k: 's', s: snap() }); }
+  if (net.mp && net.role === 'host' && mode === 'online' && now - (net.lobbyT || 0) > 1500) { net.lobbyT = now; lobbyUpdate(); } // relay: repeat the lobby so no guest misses it
+  if (net.role === 'host' && !lobby && now - net.lastSend > (net.mp ? 66 : 50)) { net.lastSend = now; bcast({ k: 's', s: snap() }); }
   g.setTransform(scale, 0, 0, scale, 0, 0);
   btns = [];
   if (R3.on) { g.clearRect(0, 0, W, H); render3D(dt); if (!lobby) drawViews(); }
