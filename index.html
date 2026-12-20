@@ -55,6 +55,7 @@ function sfx(f, d = 0.12, type = 'square', v = 0.06, f2 = null, delay = 0) {
   } catch (e) {}
 }
 const S = {
+  whack: () => { sfx(520, .06, 'square', .08, 180); sfx(110, .25, 'sawtooth', .06, 300, .06); },
   pick: () => { sfx(660, .08, 'square', .05); sfx(990, .1, 'square', .05, null, .06); },
   alert: () => { sfx(190, .45, 'sawtooth', .08, 70); sfx(260, .4, 'square', .03, 90); },
   beam: () => { sfx(320, .12, 'square', .08, 90); sfx(300, .12, 'square', .08, 80, .18); sfx(140, .6, 'sawtooth', .06, 60, .3); },
@@ -314,10 +315,17 @@ function updatePlayer(p, dt) {
   const inp = readInput(p.id);
   p.shield = Math.max(0, p.shield - dt);
   if (p.boxT > 0) p.boxT -= dt;
+  p.swingT = Math.max(0, (p.swingT || 0) - dt); p.stickCd = Math.max(0, (p.stickCd || 0) - dt);
   if (inp.a && !p.actPrev) {
-    if (p.boxT > 0) p.boxT = 0;
+    const near = L.ufos.find(u => u.state === 'alert' && u.prey === p && d2(p, u) < 85 * 85);
+    if (near && p.stickCd <= 0) { // WHACK! the stick scares the dino away for a while
+      p.swingT = .45; p.stickCd = 5; near.state = 'scared'; near.t = 2.4; fx('whack'); say(p, 'Go away! 💥', '#ffe08a');
+      L.floats.push({ x: near.x, y: near.y - 40, text: 'YELP! 💫', t: 1.2, col: '#ffd0ff' });
+    }
+    else if (near) say(p, 'Stick needs a sec! ⏳', '#cde');
+    else if (p.boxT > 0) p.boxT = 0;
     else if (p.inv.box > 0) { p.inv.box--; p.boxT = 7; fx('box'); say(p, 'Box disguise! 📦'); }
-    else say(p, 'Find a 📦 to hide in!', '#cde');
+    else { p.swingT = .45; say(p, 'Swing at a dino that chases you! 🏏', '#cde'); }
   }
   p.actPrev = inp.a;
   let sp = 150;
@@ -384,6 +392,12 @@ function catchPlayer(u, p) {
 function updateUfo(u, dt) {
   u.bob += dt;
   if (u.state === 'beam') { u.t -= dt; if (u.t <= 0) { u.state = 'patrol'; ufoTarget(u); } return; }
+  if (u.state === 'scared') { // got whacked: run away from the player, then go back to the streets
+    u.t -= dt; const p = u.prey;
+    if (p) { const dx = u.x - p.x, dy = u.y - p.y, d = Math.hypot(dx, dy) || 1; move(u, dx / d * 140 * dt, dy / d * 140 * dt, 12); }
+    if (u.t <= 0) { u.state = 'patrol'; u.prey = null; rejoinStreets(u); }
+    return;
+  }
   if (u.state === 'alert') { // it saw someone: a short roar, then it CHASES them
     const p = u.prey; u.t -= dt; u.chaseT -= dt;
     const gone = p.state !== 'play' || isHidden(p) || p.shield > 0 || d2(p, u) > (u.r * 2.2) ** 2 || u.chaseT <= 0;
@@ -621,7 +635,7 @@ function snap() {
     sh: L.shelters.map(s => [s.free, s.guests.map(p => p.id), s.npcIn]),
     pu: [r1(pu.x), r1(pu.y), pu.state, pu.flip, r1(pu.t), pu.owner ? pu.owner.id : -1],
     p: P.map(p => [r1(p.x), r1(p.y), p.state, r1(p.t), r1(p.shield), r1(p.boxT), r1(p.dir), r1(p.walk), p.cold ? 1 : 0, r1(p.bx), r1(p.by),
-                   p.inv.food, p.inv.water, p.inv.umb, p.inv.coat, p.inv.box, p.left ? 1 : 0]) };
+                   p.inv.food, p.inv.water, p.inv.umb, p.inv.coat, p.inv.box, p.left ? 1 : 0, r1(p.swingT || 0)]) };
 }
 function applyLevel(d) {
   level = d.lv; nPlayers = d.n;
@@ -649,7 +663,7 @@ function applySnap(s) {
   s.p.forEach((a, i) => {
     const p = P[i]; if (!p) return;
     p.tx = a[0]; p.ty = a[1]; [, , p.state, p.t, p.shield, p.boxT, p.dir, p.walk] = a;
-    p.cold = !!a[8]; p.bx = a[9]; p.by = a[10]; p.inv = { food: a[11], water: a[12], umb: a[13], coat: a[14], box: a[15] }; p.left = !!a[16];
+    p.cold = !!a[8]; p.bx = a[9]; p.by = a[10]; p.inv = { food: a[11], water: a[12], umb: a[13], coat: a[14], box: a[15] }; p.left = !!a[16]; p.swingT = a[17] || 0;
   });
 }
 function guestTick(dt) {
@@ -1022,13 +1036,14 @@ function drawMenu() {
   const lines = [
     ['🦖', 'Keep out of the dinos\' purple circles!'],
     ['🌳', 'Hide in a bush, or press action to hide in a 📦 box.'],
+    ['🏏', 'Dino too close? Press action to whack it away!'],
     ['🍎💧', 'You need food AND water to enter a shelter.'],
     ['☔🧥', 'Umbrella and coat keep you fast in storms and snow.'],
     ['🏠', 'Shelters fill up! If one is FULL, find another.'],
     ['🐶', 'Rescue the lost puppy for bonus stars!'],
     ['🤝', 'Team up: everyone must reach a shelter to win.'],
   ];
-  lines.forEach(([e, t], i) => { emo(e, 128, 278 + i * 52, 28); txt(t, 175, 278 + i * 52, 19, '#fff', 'left'); });
+  lines.forEach(([e, t], i) => { emo(e, 128, 272 + i * 48, 28); txt(t, 175, 272 + i * 48, 19, '#fff', 'left'); });
 
   panel(660, 190, 550, 470);
   txt('HOW MANY PLAYERS?', 935, 225, 24, '#8affb5');
@@ -1320,20 +1335,123 @@ function build3D() {
   R3.pup = new THREE.Sprite(emojiMat('🐕')); R3.pup.scale.set(.6, .6, 1); W3.add(R3.pup);
 }
 
-function makePlayerMesh(col) {
-  const grp = new THREE.Group(), ch = new THREE.Group(); grp.add(ch); R3.world.add(grp);
-  const m = lam(col), wm = new THREE.MeshBasicMaterial({ color: '#fff' }), bm = new THREE.MeshBasicMaterial({ color: '#111' });
-  mesh(new THREE.CylinderGeometry(.24, .3, .55, 14), m, 0, .3, 0, ch);
-  mesh(new THREE.SphereGeometry(.27, 16, 12), m, 0, .8, 0, ch);
-  for (const z of [-.1, .1]) { mesh(new THREE.SphereGeometry(.08, 10, 8), wm, .21, .85, z, ch); mesh(new THREE.SphereGeometry(.045, 8, 6), bm, .28, .85, z, ch); }
-  mesh(new THREE.BoxGeometry(.18, .32, .32), lam('#7a5230'), -.27, .42, 0, ch);
-  const box = mesh(new THREE.BoxGeometry(.8, .7, .8), lam('#c8954f'), 0, .35, 0, grp);
-  mesh(new THREE.BoxGeometry(.82, .06, .2), lam('#e8d3a8'), 0, .71, 0, box).position.y = .36;
-  const sh = mesh(new THREE.CircleGeometry(.36, 16), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: .3, depthWrite: false }), 0, .02, 0, grp);
+// ===== people: a kid-sized human with face, hair, clothes and arms/legs that swing as they walk
+const SKINS = ['#f1c9a5', '#8d5524', '#e0ac69', '#c68642', '#ffdbac', '#a8693f'];
+const HAIRS = ['#2b1a0e', '#111111', '#c98b3b', '#5a3215', '#d9d9d9', '#8b3a1a'];
+function makeHuman(o) {
+  // o: { shirt, pants, shoes, skin, hair, style: 'short'|'long'|'pony'|'bald', pack, h (height scale), grey }
+  const grp = new THREE.Group(), ch = new THREE.Group(); grp.add(ch); R3.world.add(grp); ch.scale.setScalar(o.h || 1);
+  const skin = lam(o.skin), shirt = lam(o.shirt), shirtD = lam(new THREE.Color(o.shirt).multiplyScalar(.7).getStyle()), pants = lam(o.pants), shoes = lam(o.shoes), hair = lam(o.hair);
+  const dark = new THREE.MeshBasicMaterial({ color: '#1a1a1a' }), white = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  const B = new THREE.SphereGeometry(1, 14, 10), LL = o.adult ? 1.32 : 1;
+  const ub = new THREE.Group(); ub.position.y = o.adult ? .64 * LL - .64 * 1.08 : 0; ch.add(ub); if (o.adult) ub.scale.set(1.08, 1.08, 1.1);
+  // legs: pivot at the hip so they can swing
+  const legs = [];
+  for (const z of [-.075, .075]) {
+    const lg = new THREE.Group(); lg.position.set(0, .64 * LL, z); lg.scale.y = LL; ch.add(lg);
+    mesh(new THREE.CylinderGeometry(.062, .055, .34, 10), pants, 0, -.17, 0, lg);
+    const knee = new THREE.Group(); knee.position.set(0, -.33, 0); lg.add(knee);
+    mesh(new THREE.CylinderGeometry(.054, .047, .27, 10), pants, 0, -.13, 0, knee);
+    mesh(new THREE.BoxGeometry(.18, .075, .1), shoes, .035, -.28, 0, knee).scale.y = 1 / LL;
+    mesh(new THREE.BoxGeometry(.185, .025, .105), white, .035, -.31, 0, knee).scale.y = 1 / LL;
+    lg.userData.knee = knee; legs.push(lg);
+  }
+  // body: hips, hoodie/jacket with a zip and a collar
+  mesh(new THREE.CylinderGeometry(.14, .135, .12, 14), pants, 0, .66, 0, ub).scale.z = .78;
+  const torso = mesh(new THREE.CylinderGeometry(.165, .14, .4, 14), shirt, 0, .9, 0, ub); torso.scale.z = .72;
+  mesh(new THREE.BoxGeometry(.012, .36, .03), shirtD, .118, .9, 0, ub);
+  mesh(new THREE.TorusGeometry(.085, .025, 6, 14), shirtD, 0, 1.1, 0, ub).rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(.02, .1, .2), shirtD, .105, .78, 0, ub); // front pocket
+  // arms: pivot at the shoulder, bend at the elbow
+  const arms = [];
+  for (const z of [-.2, .2]) {
+    const am = new THREE.Group(); am.position.set(0, 1.06, z); ub.add(am); if (o.adult) am.scale.y = 1.15;
+    mesh(B, shirt, 0, 0, 0, am).scale.set(.07, .06, .07);
+    mesh(new THREE.CylinderGeometry(.05, .044, .26, 9), shirt, 0, -.13, 0, am);
+    const el = new THREE.Group(); el.position.set(0, -.26, 0); am.add(el);
+    mesh(new THREE.CylinderGeometry(.044, .036, .22, 9), shirt, 0, -.1, 0, el);
+    mesh(B, skin, 0, -.25, 0, el).scale.set(.045, .055, .04);
+    if (o.stick && z > 0) { // self-defence stick in the right hand
+      const st = new THREE.Group(); st.position.set(.02, -.25, 0); el.add(st);
+      mesh(new THREE.CylinderGeometry(.026, .02, .75, 8), lam('#8b5a2b'), 0, .3, 0, st);
+      mesh(new THREE.CylinderGeometry(.03, .03, .1, 8), lam('#3a2a1a'), 0, -.02, 0, st);
+      st.rotation.z = -.75; el.userData.stick = st;
+    }
+    am.userData.elbow = el; arms.push(am);
+  }
+  // head
+  mesh(new THREE.CylinderGeometry(.045, .05, .08, 8), skin, 0, 1.14, 0, ub);
+  const head = new THREE.Group(); head.position.set(0, 1.28, 0); ub.add(head); if (o.adult) { head.scale.setScalar(.86); head.position.y = 1.26; }
+  mesh(B, skin, 0, 0, 0, head).scale.set(.135, .15, .13);
+  for (const z of [-.048, .048]) {
+    mesh(B, white, .118, .02, z, head).scale.set(.012, .026, .022);
+    mesh(B, dark, .128, .02, z, head).scale.set(.01, .016, .013);
+    mesh(new THREE.BoxGeometry(.012, .012, .045), lam(new THREE.Color(o.hair).multiplyScalar(.8).getStyle()), .122, .065, z, head).rotation.x = z * 2;
+    mesh(B, skin, 0, 0, z * 2.75, head).scale.set(.03, .042, .02); // ears
+  }
+  mesh(B, lam(new THREE.Color(o.skin).multiplyScalar(.9).getStyle()), .138, -.015, 0, head).scale.set(.022, .03, .022); // nose
+  mesh(new THREE.BoxGeometry(.01, .012, .05), lam('#8a3b3b'), .125, -.07, 0, head); // mouth
+  for (const z of [-.08, .08]) mesh(B, new THREE.MeshBasicMaterial({ color: '#ff9a9a', transparent: true, opacity: .35 }), .1, -.03, z, head).scale.set(.01, .02, .025);
+  if (o.beard) mesh(B, hair, .07, -.07, 0, head).scale.set(.08, .075, .12);
+  // hair
+  if (o.style !== 'bald') {
+    const cap = mesh(new THREE.SphereGeometry(.15, 18, 12, 0, Math.PI * 2, 0, Math.PI * .5), hair, -.012, .015, 0, head); cap.scale.set(1, 1.05, .98); cap.rotation.z = .22;
+    mesh(B, hair, -.06, -.03, 0, head).scale.set(.1, .12, .13); // back of the head
+    mesh(new THREE.BoxGeometry(.05, .04, .2), hair, .1, .1, 0, head).rotation.z = -.4; // fringe
+    if (o.style === 'long') mesh(new THREE.BoxGeometry(.09, .28, .26), hair, -.08, -.14, 0, head);
+    if (o.style === 'bun') mesh(B, hair, -.11, .1, 0, head).scale.set(.065, .065, .065);
+    if (o.style === 'pony') { mesh(B, hair, -.15, .02, 0, head).scale.set(.06, .06, .06); mesh(B, hair, -.2, -.1, 0, head).scale.set(.045, .12, .045); }
+  } else mesh(B, hair, -.04, -.02, 0, head).scale.set(.11, .1, .14);
+  if (o.grey) { // grandma glasses
+    for (const z of [-.05, .05]) mesh(new THREE.TorusGeometry(.028, .006, 5, 12), dark, .133, .02, z, head).rotation.y = Math.PI / 2;
+  }
+  // backpack for the players
+  if (o.pack) {
+    const pk = lam(o.pack);
+    const bag = mesh(new THREE.BoxGeometry(.12, .3, .24), pk, -.165, .93, 0, ub);
+    mesh(new THREE.BoxGeometry(.04, .13, .18), lam(new THREE.Color(o.pack).multiplyScalar(.75).getStyle()), -.07, -.06, 0, bag);
+    for (const z of [-.08, .08]) mesh(new THREE.BoxGeometry(.25, .3, .025), pk, -.02, .94, z, ub).rotation.z = .05;
+  }
+  const sh = mesh(new THREE.CircleGeometry(.3, 16), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: .3, depthWrite: false }), 0, .02, 0, grp);
   sh.rotation.x = -Math.PI / 2;
-  return { grp, ch, box };
+  return { grp, ch, legs, arms, head, ph: 0 };
 }
-
+// pose: walk speed 0..1+, plus extras for being scared/cold/caught
+function poseHuman(m, ph, speed, mode, t) {
+  // running: big strides, high heel kick, arms pumping with bent elbows, body leaning forward
+  const sw = Math.sin(ph), c = Math.cos(ph), run = Math.min(1.3, speed);
+  m.legs[0].rotation.z = sw * .95 * run; m.legs[1].rotation.z = -sw * .95 * run;
+  m.legs[0].userData.knee.rotation.z = -(.15 + 1.35 * Math.max(0, c)) * run; m.legs[1].userData.knee.rotation.z = -(.15 + 1.35 * Math.max(0, -c)) * run;
+  m.arms[0].rotation.set(0, 0, -sw * 1.0 * run); m.arms[1].rotation.set(0, 0, sw * 1.0 * run);
+  m.arms[0].userData.elbow.rotation.z = m.arms[1].userData.elbow.rotation.z = .25 + 1.3 * Math.min(1, run);
+  m.ch.rotation.set(0, 0, -.26 * run); m.ch.position.y = Math.abs(sw) * .11 * run + Math.sin(t * 2) * .006;
+  m.head.rotation.set(0, 0, .2 * run);
+  if (mode === 'cold') { m.ch.rotation.x = Math.sin(t * 40) * .02; m.arms[0].rotation.x = .5; m.arms[1].rotation.x = -.5; m.arms[0].userData.elbow.rotation.z = m.arms[1].userData.elbow.rotation.z = 1.6; }
+  if (mode === 'caught') { m.arms[0].rotation.set(-2.6 + Math.sin(t * 20) * .3, 0, 0); m.arms[1].rotation.set(2.6 - Math.sin(t * 20) * .3, 0, 0); m.legs[0].rotation.z = Math.sin(t * 18) * .5; m.legs[1].rotation.z = -Math.sin(t * 18) * .5; }
+  if (mode === 'scared') m.head.rotation.y = Math.sin(t * 6) * .5; // looking around for the dino
+  if (mode === 'crouch') { m.ch.position.y = -.25; m.legs[0].rotation.z = m.legs[1].rotation.z = .9; m.legs[0].userData.knee.rotation.z = m.legs[1].userData.knee.rotation.z = -1.8; m.ch.rotation.z = -.35; }
+}
+// grown-ups: each player's backpack is their own colour, so you can spot yourself from behind
+const PLAYER_LOOK = [
+  { skin: SKINS[0], hair: HAIRS[3], style: 'short', beard: true, shirt: '#5b6b7a', pants: '#2f3e5c', shoes: '#3a2a1a' },
+  { skin: SKINS[2], hair: HAIRS[1], style: 'bun', shirt: '#7a5b6b', pants: '#3a3a44', shoes: '#ffffff' },
+  { skin: SKINS[1], hair: HAIRS[0], style: 'short', shirt: '#5f7a4f', pants: '#4a4436', shoes: '#2a2a2a' },
+  { skin: SKINS[3], hair: HAIRS[5], style: 'long', shirt: '#6b5f8a', pants: '#33335a', shoes: '#7a2a2a' },
+];
+function makePlayerMesh(col, i = 0) {
+  const m = makeHuman({ ...PLAYER_LOOK[i % 4], pack: col, adult: true, stick: true, h: 1 });
+  const box = mesh(new THREE.BoxGeometry(.8, .7, .8), lam('#c8954f'), 0, .47, 0, m.grp); box.scale.set(1.05, 1.35, 1.05);
+  mesh(new THREE.BoxGeometry(.82, .06, .2), lam('#e8d3a8'), 0, .36, 0, box);
+  m.box = box; return m;
+}
+const grownUp = () => ({ skin: pick(SKINS), hair: pick(HAIRS.slice(0, 4).concat(HAIRS[5])), pants: pick(['#2f3e5c', '#3a3a3a', '#4a4436']), shoes: pick(['#222', '#4a3020', '#7a2a2a']), adult: true, h: rand(.96, 1.06) });
+const NPC_LOOK = {
+  '🧑': () => ({ ...grownUp(), shirt: pick(['#6b8e9e', '#9e6b6b', '#7a7a9e', '#8e8e5a']), style: 'short', beard: Math.random() < .4 }),
+  '👵': () => ({ ...grownUp(), shirt: '#8a6aa8', pants: '#5a4a6a', hair: '#dcdcdc', style: 'bun', grey: true, h: .95 }),
+  '👨‍👧': () => ({ ...grownUp(), shirt: '#4f7a4f', style: 'short', beard: true, h: 1.06 }),
+  '🧒': () => ({ ...grownUp(), shirt: pick(['#ff9f43', '#2ecc71', '#e056fd']), style: pick(['short', 'pony']) }),
+  '👩': () => ({ ...grownUp(), shirt: pick(['#c0587a', '#5a8ac0', '#c08a3a']), style: pick(['long', 'bun', 'pony']) }),
+};
 const DINO_SIZE = .65; // 1 = big T-rex, smaller numbers = smaller dinos
 function makeDino() {
   const grp = new THREE.Group(); R3.world.add(grp); grp.scale.setScalar(DINO_SIZE);
@@ -1414,12 +1532,19 @@ function sync3D(dt) {
   for (const sh of R3.shel) if (sh.last !== sh.s.free) { sh.last = sh.s.free; drawSign(sh); }
   // players
   P.forEach((p, i) => {
-    const m = R3.pm[i] || (R3.pm[i] = makePlayerMesh(p.color));
+    const m = R3.pm[i] || (R3.pm[i] = makePlayerMesh(p.color, i));
     const gone = p.state === 'safe' || (p.state === 'beamed' && p.t > 1.5);
     m.grp.visible = !gone && !(p.shield > 0 && Math.floor(clock * 10) % 2);
     let y = 0, s = 1, spin = 0;
     if (p.state === 'beamed') { const k = Math.min(1, p.t / 1.4); y = k * 1.6; s = 1 - k * .8; spin = p.t * 12; }
-    m.grp.position.set(U(p.x), y + (p.boxT > 0 ? 0 : Math.abs(Math.sin(p.walk)) * .06), U(p.y));
+    m.grp.position.set(U(p.x), y, U(p.y));
+    const moved = m.lx === undefined ? 0 : Math.hypot(p.x - m.lx, p.y - m.ly); m.lx = p.x; m.ly = p.y;
+    m.spd = (m.spd || 0) + (Math.min(1.4, moved / Math.max(dt, .001) / 150) - (m.spd || 0)) * Math.min(1, dt * 10);
+    m.ph += moved * .11;
+    const inBush = p.boxT <= 0 && p.state === 'play' && L.bushes.some(b => d2(p, b) < (b.r - 2) ** 2);
+    const chased = L.ufos.some(u => u.state === 'alert' && preyOf(u) === p.id);
+    poseHuman(m, m.ph, m.spd, p.state === 'beamed' ? 'caught' : inBush ? 'crouch' : p.cold ? 'cold' : chased && m.spd < .2 ? 'scared' : '', clock);
+    if (p.swingT > 0) { const k = 1 - p.swingT / .45; m.arms[1].rotation.set(0, 0, 2.9 - k * 2.6); m.arms[1].userData.elbow.rotation.z = .15; m.ch.rotation.y = .4 - k * .8; }
     m.grp.scale.setScalar(s); m.grp.rotation.y = -p.dir + spin;
     m.ch.visible = !(p.boxT > 0); m.box.visible = p.boxT > 0;
   });
@@ -1450,7 +1575,14 @@ function sync3D(dt) {
     for (let i = list.length; i < arr.length; i++) arr[i].visible = false;
   };
   pool(R3.items, L.items, it => emojiMat(ITEMS[it.type].ch), (sp, it) => { sp.position.set(U(it.x), .55 + Math.sin(clock * 4 + it.ph) * .08, U(it.y)); sp.scale.set(.62, .62, 1); });
-  pool(R3.npcs, L.npcs, n => emojiMat(n.e === '🧑' ? '🚶' : n.e), (sp, n) => { sp.position.set(U(n.x), .45, U(n.y)); sp.scale.set(.75, .75, 1); });
+  L.npcs.forEach((n, i) => { // survivors walking to the shelters
+    let m = R3.npcs[i];
+    if (!m || m.key !== n.e) { if (m) { R3.world.remove(m.grp); disposeTree(m.grp); } m = R3.npcs[i] = makeHuman((NPC_LOOK[n.e] || NPC_LOOK['🧑'])()); m.key = n.e; m.lx = undefined; }
+    const dx = n.s.dx - n.x, dy = n.s.dy - n.y, mv = m.lx === undefined ? 0 : Math.hypot(n.x - m.lx, n.y - m.ly); m.lx = n.x; m.ly = n.y;
+    m.grp.visible = true; m.grp.position.set(U(n.x), 0, U(n.y)); m.grp.rotation.y = -Math.atan2(dy, dx);
+    m.ph += mv * .12; poseHuman(m, m.ph, mv > .01 ? .85 : 0, '', clock);
+  });
+  for (let i = L.npcs.length; i < R3.npcs.length; i++) R3.npcs[i].grp.visible = false;
   const pu = L.puppy; R3.pup.visible = pu.state !== 'saved' && pu.x > -50;
   R3.pup.position.set(U(pu.x), .32 + (pu.state === 'follow' ? Math.abs(Math.sin(clock * 12)) * .08 : 0), U(pu.y));
   // weather
@@ -1551,7 +1683,7 @@ function drawViews() {
     }
     for (const p of P) {
       if (p === me || p.state !== 'play') continue;
-      const s = proj(cam, v, p.x, 1.45, p.y); if (s) txt(`P${p.id + 1}`, s.x, s.y, 14, p.color, 'center', '#111');
+      const s = proj(cam, v, p.x, 2.0, p.y); if (s) txt(`P${p.id + 1}`, s.x, s.y, 14, p.color, 'center', '#111');
     }
     for (const u of L.ufos) if (u.state === 'alert') { const s = proj(cam, v, u.x, 4.4 * DINO_SIZE + .3, u.y); if (s) txt('ROAR!', s.x, s.y, 28 * small, '#ff4040', 'center', '#fff'); }
     const pu = L.puppy;
@@ -1562,7 +1694,8 @@ function drawViews() {
       else if (me.state === 'safe') hint(`✅ You're safe!${v.watch ? '  Watching ' + NAMES[v.watch.id] : ''}`, v, by, '#8affb5', 22 * small);
       else if (me.state === 'beamed') hint('🦖 Caught! Back to the hideout…', v, by, '#ffb0b0', 22 * small);
       else {
-        if (L.ufos.some(u => u.state === 'alert' && preyOf(u) === me.id)) hint('😱 A DINO SEES YOU! RUN OR HIDE!', v, v.y + v.h / 2 - 60, '#fff', 30 * small, 'rgba(200,30,30,.8)');
+        const ch = L.ufos.find(u => u.state === 'alert' && preyOf(u) === me.id);
+        if (ch) hint(d2(ch, me) < 85 * 85 ? '💥 TOO CLOSE! Press action to WHACK it with your stick!' : '😱 A DINO SEES YOU! RUN, HIDE, or get your stick ready!', v, v.y + v.h / 2 - 60, '#fff', 28 * small, 'rgba(200,30,30,.8)');
         else if (isHidden(me)) hint(inRect(me, L.hide) ? '⛺ Safe in the hideout' : me.boxT > 0 ? '📦 Box disguise: dinos can\'t see you' : '🤫 Hidden in a bush', v, by, '#bfffd0', 20 * small);
         if (me.cold) hint(L.weather.type === 'rain' ? '☔ Soaked! Find an umbrella to go faster' : '🥶 Brrr! Find a coat to go faster', v, by - 44 * small, '#cfe6ff', 18 * small);
       }
