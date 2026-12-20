@@ -1316,39 +1316,59 @@ function makePlayerMesh(col) {
 
 function makeDino() {
   const grp = new THREE.Group(); R3.world.add(grp);
-  const body = lam('#8e5bd6'), dark = lam('#6a3fb0'), belly = lam('#cdb0ff'), spikeM = lam('#59f08f'), S = new THREE.SphereGeometry(1, 18, 14);
-  mesh(S, body, 0, 1.55, 0, grp).scale.set(1.15, .78, .72);
-  mesh(S, belly, .3, 1.38, 0, grp).scale.set(.8, .55, .6);
-  mesh(S, dark, -.35, 1.75, .45, grp).scale.setScalar(.14); mesh(S, dark, .1, 1.95, -.4, grp).scale.setScalar(.11);
-  mesh(new THREE.ConeGeometry(.5, 2, 12), dark, -1.75, 1.25, 0, grp).rotation.z = Math.PI / 2 + .25;
+  const body = lam('#4a2370'), dark = lam('#26113d'), belly = lam('#7b5a8e'), bone = lam('#f1e9d2'), S = new THREE.SphereGeometry(1, 18, 14);
+  const spikeM = new THREE.MeshBasicMaterial({ color: '#8dff3a' }), mouthM = new THREE.MeshBasicMaterial({ color: '#8a0019' });
+  const eyeM = new THREE.MeshBasicMaterial({ color: '#ffd21a' }), claw = new THREE.ConeGeometry(.06, .24, 6), tooth = new THREE.ConeGeometry(.045, .18, 5);
+  // big hunched body and a long heavy tail
+  mesh(S, body, 0, 1.65, 0, grp).scale.set(1.3, .85, .78);
+  mesh(S, belly, .4, 1.45, 0, grp).scale.set(.85, .56, .64);
+  for (const [x, y, z, r] of [[-.4, 1.95, .5, .16], [.15, 2.2, -.45, .12], [-.8, 1.7, -.55, .1]]) mesh(S, dark, x, y, z, grp).scale.setScalar(r);
+  mesh(new THREE.ConeGeometry(.58, 2.6, 12), body, -2.1, 1.4, 0, grp).rotation.z = Math.PI / 2 + .2;
+  // strong legs with sharp claws
   const legs = [];
-  for (const z of [-.38, .38]) {
-    const lg = new THREE.Group(); lg.position.set(0, 1.15, z); grp.add(lg);
-    mesh(new THREE.CylinderGeometry(.2, .25, 1.1, 10), z < 0 ? dark : body, 0, -.55, 0, lg);
-    mesh(new THREE.BoxGeometry(.55, .18, .34), dark, .12, -1.06, 0, lg);
+  for (const z of [-.42, .42]) {
+    const lg = new THREE.Group(); lg.position.set(0, 1.2, z); grp.add(lg);
+    mesh(S, z < 0 ? dark : body, 0, -.1, 0, lg).scale.set(.42, .5, .3);
+    mesh(new THREE.CylinderGeometry(.17, .22, 1.05, 10), z < 0 ? dark : body, .05, -.62, 0, lg);
+    mesh(new THREE.BoxGeometry(.6, .18, .38), dark, .15, -1.1, 0, lg);
+    for (const cz of [-.12, 0, .12]) mesh(claw, bone, .52, -1.12, cz, lg).rotation.z = -Math.PI / 2;
     legs.push(lg);
   }
-  for (const z of [-.32, .32]) mesh(new THREE.CylinderGeometry(.07, .07, .5, 6), dark, .95, 1.55, z, grp).rotation.z = -1.1;
-  mesh(new THREE.CylinderGeometry(.28, .38, 1.1, 12), body, 1.0, 2.15, 0, grp).rotation.z = -.75;
-  mesh(S, body, 1.5, 2.65, 0, grp).scale.set(.75, .52, .55);
-  const jaw = mesh(new THREE.BoxGeometry(.62, .16, .5), lam('#b3122e'), 1.85, 2.42, 0, grp);
-  const white = new THREE.MeshBasicMaterial({ color: '#fff' });
-  for (const z of [-.15, 0, .15]) mesh(new THREE.ConeGeometry(.05, .14, 6), white, 2.02, 2.5, z, grp).rotation.x = Math.PI;
-  mesh(new THREE.SphereGeometry(.25, 14, 12), white, 1.78, 2.83, 0, grp);
-  const pupilM = new THREE.MeshBasicMaterial({ color: '#2ad46a' });
-  mesh(new THREE.SphereGeometry(.13, 12, 10), pupilM, 1.98, 2.85, 0, grp);
-  for (const [z, c] of [[-.18, '#5bf6ff'], [.18, '#ff5be0']]) {
-    mesh(new THREE.CylinderGeometry(.035, .035, .75, 6), dark, 1.35, 3.25, z, grp);
-    mesh(new THREE.SphereGeometry(.12, 10, 8), new THREE.MeshBasicMaterial({ color: c }), 1.35, 3.64, z, grp);
+  // little arms with claws
+  for (const z of [-.36, .36]) {
+    mesh(new THREE.CylinderGeometry(.07, .08, .55, 6), dark, 1.05, 1.6, z, grp).rotation.z = -1.0;
+    for (const cz of [-.05, .05]) mesh(claw, bone, 1.32, 1.4, z + cz, grp).rotation.z = Math.PI;
   }
-  for (let k = 0; k < 5; k++) mesh(new THREE.ConeGeometry(.16, .44, 8), spikeM, -.85 + k * .38, 2.2 - Math.abs(k - 2) * .07, 0, grp);
+  mesh(new THREE.CylinderGeometry(.33, .44, 1.0, 12), body, 1.08, 2.25, 0, grp).rotation.z = -.85;
+  // the head: long snout, angry glowing eyes, horns and a mouth full of teeth
+  const head = new THREE.Group(); head.position.set(1.55, 2.68, 0); grp.add(head);
+  mesh(S, body, .12, .12, 0, head).scale.set(.62, .38, .44);
+  mesh(new THREE.BoxGeometry(.8, .28, .46), body, .64, .02, 0, head);
+  mesh(new THREE.BoxGeometry(.72, .05, .36), mouthM, .62, -.13, 0, head);
+  for (let x = .36; x < 1.0; x += .13) for (const z of [-.19, .19]) mesh(tooth, bone, x, -.17, z, head).rotation.x = Math.PI;
+  for (const z of [-.08, .08]) mesh(tooth, bone, .98, -.17, z, head).rotation.x = Math.PI;
+  for (const z of [-.24, .24]) {
+    mesh(S, eyeM, .36, .21, z * 1.55, head).scale.set(.14, .075, .08);
+    mesh(new THREE.BoxGeometry(.36, .09, .14), dark, .34, .3, z * 1.5, head).rotation.z = -.45;
+    mesh(new THREE.ConeGeometry(.08, .45, 8), bone, -.12, .42, z * .8, head).rotation.z = .9;
+    mesh(S, dark, 1.0, .12, z * .45, head).scale.setScalar(.04);
+  }
+  const jaw = new THREE.Group(); jaw.position.set(0, -.15, 0); head.add(jaw);
+  mesh(new THREE.BoxGeometry(.9, .14, .4), dark, .45, -.07, 0, jaw);
+  mesh(new THREE.BoxGeometry(.78, .03, .32), mouthM, .47, .01, 0, jaw);
+  for (let x = .3; x < .88; x += .13) for (const z of [-.16, .16]) mesh(tooth, bone, x, .09, z, jaw);
+  // glowing alien spikes down the back and tail
+  for (let k = 0; k < 8; k++) {
+    const x = -2.4 + k * .5, y = 2.0 + Math.sin(Math.min(1, (k + 1) / 7) * Math.PI) * .45 - (x < -1.2 ? (-1.2 - x) * .45 : 0);
+    mesh(new THREE.ConeGeometry(.12 + (k > 1 && k < 6 ? .07 : 0), .5, 8), spikeM, x, y, 0, grp);
+  }
   // the circle on the ground shows how far it can see
   const zone = new THREE.Group(); R3.world.add(zone);
   const ringM = new THREE.MeshBasicMaterial({ color: '#c896ff', transparent: true, opacity: .22, depthWrite: false });
   const edgeM = new THREE.MeshBasicMaterial({ color: '#d8b4ff', transparent: true, opacity: .75, depthWrite: false });
   mesh(new THREE.CircleGeometry(1, 48), ringM, 0, 0, 0, zone).rotation.x = -Math.PI / 2;
   mesh(new THREE.RingGeometry(.93, 1, 64), edgeM, 0, .01, 0, zone).rotation.x = -Math.PI / 2;
-  return { grp, legs, jaw, pupilM, zone, ringM, edgeM, ang: 0, ph: 0, px: null, py: null };
+  return { grp, legs, jaw, head, pupilM: eyeM, zone, ringM, edgeM, ang: 0, ph: 0, px: null, py: null };
 }
 
 function drawSign(sh) {
@@ -1394,8 +1414,11 @@ function sync3D(dt) {
     d.grp.visible = d.zone.visible = true;
     d.grp.position.set(U(u.x), Math.abs(Math.sin(d.ph)) * .08, U(u.y)); d.grp.rotation.y = -d.ang;
     d.legs[0].rotation.z = Math.sin(d.ph) * .45; d.legs[1].rotation.z = -Math.sin(d.ph) * .45;
-    d.jaw.position.y = 2.42 - (hot ? .16 + Math.sin(clock * 25) * .05 : 0);
-    d.pupilM.color.set(hot ? '#ff3030' : '#2ad46a');
+    // jaw hangs a little open and snaps wide when it roars; head rears up and shakes
+    d.jaw.rotation.z = hot ? -.6 - Math.sin(clock * 22) * .15 : -.1 - Math.sin(clock * 2.3 + i) * .06;
+    d.head.rotation.z = hot ? .25 + Math.sin(clock * 30) * .04 : Math.sin(d.ph * .5) * .05;
+    d.head.rotation.y = hot ? 0 : Math.sin(clock * .9 + i * 2) * .25;
+    d.pupilM.color.set(hot ? '#ff1a1a' : '#ffd21a');
     d.zone.position.set(U(u.x), .04, U(u.y)); d.zone.scale.set(U(u.r), 1, U(u.r));
     d.ringM.color.set(hot ? '#ff5a46' : '#c896ff'); d.ringM.opacity = hot ? .32 : .2; d.edgeM.color.set(hot ? '#ff7a66' : '#d8b4ff');
   });
