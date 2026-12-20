@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Shelter Dash</title>
-<meta name="claude:search" content="A co-op browser game for 1 to 4 players, on one screen or online with a room code, where aliens have landed and everyone must sneak across a top-down city to a shelter. Players dodge UFO spotlights by hiding in bushes or cardboard boxes, collect food, water, umbrellas and coats for storms, and switch shelters when they fill up. Kid-friendly stealth and survival game for ages 7 and up.">
+<meta name="claude:search" content="A co-op browser game for 1 to 4 players, on one screen or online with a room code, where aliens have landed and everyone must sneak across a top-down city to a shelter. Players sneak past giant purple alien dinosaurs by hiding in bushes or cardboard boxes, collect food, water, umbrellas and coats for storms, and switch shelters when they fill up. Kid-friendly stealth and survival game for ages 7 and up.">
 <style>
   html,body{margin:0;height:100%;background:#0b1026;overflow:hidden}
   body{display:flex;align-items:center;justify-content:center}
@@ -15,7 +15,7 @@
 <canvas id="c"></canvas>
 <script>
 'use strict';
-// ===== Shelter Dash: aliens have landed! Sneak past the UFO lights, grab supplies, and reach a shelter before it fills up.
+// ===== Shelter Dash: alien dinosaurs have landed! Sneak past where they can see, grab supplies, and reach a shelter before it fills up.
 const T = 32, COLS = 40, ROWS = 22, HUD = 52, MW = COLS * T, MH = ROWS * T, W = MW, H = MH + HUD;
 const F = "'Trebuchet MS','Segoe UI','Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
 const EF = "'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
@@ -51,8 +51,8 @@ function sfx(f, d = 0.12, type = 'square', v = 0.06, f2 = null, delay = 0) {
 }
 const S = {
   pick: () => { sfx(660, .08, 'square', .05); sfx(990, .1, 'square', .05, null, .06); },
-  alert: () => sfx(880, .25, 'sawtooth', .05, 440),
-  beam: () => sfx(200, 1.2, 'sine', .08, 1400),
+  alert: () => { sfx(190, .45, 'sawtooth', .08, 70); sfx(260, .4, 'square', .03, 90); },
+  beam: () => { sfx(320, .12, 'square', .08, 90); sfx(300, .12, 'square', .08, 80, .18); sfx(140, .6, 'sawtooth', .06, 60, .3); },
   safe: () => [523, 659, 784, 1047].forEach((f, i) => sfx(f, .18, 'triangle', .07, null, i * .1)),
   box: () => sfx(180, .15, 'triangle', .08, 120),
   warn: () => { sfx(300, .3, 'sawtooth', .04); sfx(300, .3, 'sawtooth', .04, null, .4); },
@@ -222,7 +222,7 @@ function makeLevel() {
   // lost puppy
   const pp = randomSpot(14, [q => d2(q, hc) < 480 * 480, nearDoor]);
   L.puppy = { x: pp.x, y: pp.y, state: 'lost', owner: null, t: 0, flip: 1 };
-  // UFOs
+  // alien dinosaurs
   const nU = Math.min(7, 1 + lv + ((nPlayers - 1) >> 1));
   for (let k = 0; k < nU; k++) {
     const u = { x: rand(520, MW - 40), y: rand(60, MH - 60), tx: 0, ty: 0, speed: Math.min(115, 48 + lv * 7) * rand(.9, 1.1), r: 50 + Math.min(lv, 8) * 3,
@@ -343,7 +343,7 @@ function catchPlayer(u, p) {
   }
   const pu = L.puppy;
   if (pu.state === 'follow' && pu.owner === p) { pu.state = 'lost'; pu.owner = null; }
-  banner(`Oh no! ${NAMES[p.id]} got beamed up! 🛸 Back to the hideout...`);
+  banner(`Oh no! An alien dino caught ${NAMES[p.id]}! 🦖 Back to the hideout...`);
 }
 
 function updateUfo(u, dt) {
@@ -429,7 +429,7 @@ function updateGame(dt) {
   else if (L.time <= 0) {
     L.time = 0; L.endT = 2; L.won = false;
     P.forEach(p => { if (p.state !== 'safe') { p.state = 'beamed'; p.t = 0; p.bx = p.x; p.by = p.y; } });
-    banner('🛸 The mothership is here!', 2); fx('beam');
+    banner('🦖 The alien dino army stomped in!', 2); fx('beam');
   }
 }
 
@@ -737,7 +737,7 @@ function drawPlayer(p) {
   let x = p.x, y = p.y, s = 1;
   if (p.state === 'beamed') {
     const k = Math.min(1, p.t / 1.4); y = p.by - k * 46; x = p.bx + Math.sin(p.t * 14) * 3; s = 1 - k * .75;
-    g.fillStyle = 'rgba(180,255,200,.3)'; g.fillRect(p.bx - 16, p.by - 60, 32, 72);
+    for (let k = 0; k < 3; k++) emo('💫', p.bx + Math.cos(p.t * 8 + k * 2.1) * 20, p.by - 30 + Math.sin(p.t * 8 + k * 2.1) * 8, 14);
     if (p.t > 1.5) return;
   }
   if (p.shield > 0 && Math.floor(clock * 10) % 2) g.globalAlpha = .45;
@@ -792,32 +792,69 @@ function drawBushes() {
     g.globalAlpha = 1;
   }
 }
+// alien dinosaurs: the purple circle around each one is how far it can see
 function drawUfoLight(u) {
   const hot = u.state === 'alert' || u.state === 'beam';
   const gr = g.createRadialGradient(u.x, u.y, 4, u.x, u.y, u.r);
-  gr.addColorStop(0, hot ? 'rgba(255,120,90,.55)' : 'rgba(255,250,180,.42)');
-  gr.addColorStop(1, hot ? 'rgba(255,80,60,.14)' : 'rgba(255,250,180,.10)');
+  gr.addColorStop(0, hot ? 'rgba(255,110,90,.5)' : 'rgba(200,150,255,.38)');
+  gr.addColorStop(1, hot ? 'rgba(255,80,60,.14)' : 'rgba(200,150,255,.08)');
   g.fillStyle = gr; circle(u.x, u.y, u.r); g.fill();
-  g.strokeStyle = hot ? 'rgba(255,110,90,.8)' : 'rgba(255,250,200,.5)'; g.lineWidth = 2; g.stroke();
+  g.setLineDash([8, 7]); g.lineDashOffset = -clock * 20;
+  g.strokeStyle = hot ? 'rgba(255,110,90,.85)' : 'rgba(215,180,255,.6)'; g.lineWidth = 2.5; g.stroke();
+  g.setLineDash([]); g.lineDashOffset = 0;
 }
 function drawUfoBody(u) {
   const hot = u.state === 'alert' || u.state === 'beam';
-  const x = u.x, y = u.y - 52 + Math.sin(u.bob * 3) * 3;
-  g.fillStyle = hot ? 'rgba(255,130,100,.13)' : 'rgba(255,250,190,.09)';
-  g.beginPath(); g.moveTo(x - 14, y + 8); g.lineTo(x + 14, y + 8); g.lineTo(x + u.r * .85, u.y); g.lineTo(x - u.r * .85, u.y); g.fill();
-  g.fillStyle = 'rgba(150,230,255,.9)'; g.beginPath(); g.ellipse(x, y - 4, 17, 15, 0, Math.PI, 0); g.fill();
-  g.fillStyle = '#7ee07a'; circle(x, y - 7, 8); g.fill();
-  g.fillStyle = '#111'; g.beginPath(); g.ellipse(x - 3.5, y - 8, 2.2, 3, -.3, 0, 7); g.ellipse(x + 3.5, y - 8, 2.2, 3, .3, 0, 7); g.fill();
-  g.fillStyle = '#aab6c8'; g.beginPath(); g.ellipse(x, y + 2, 38, 11, 0, 0, 7); g.fill();
-  g.strokeStyle = '#5d6b80'; g.lineWidth = 2; g.stroke();
-  g.fillStyle = '#7f8ca1'; g.beginPath(); g.ellipse(x, y + 6, 22, 5, 0, 0, 7); g.fill();
-  for (let k = 0; k < 6; k++) {
-    const a = (k / 6) * Math.PI * 2 + u.bob * 2, lx = x + Math.cos(a) * 30, ly = y + 2 + Math.sin(a) * 6;
-    g.fillStyle = (k + Math.floor(clock * 4)) % 2 ? '#ff5be0' : '#5bf6ff'; circle(lx, ly, 2.8); g.fill();
+  // which way is it walking? (works for the host and for online guests)
+  if (u.px === undefined) { u.px = u.x; u.face = 1; }
+  const mv = u.x - u.px; u.moving = Math.abs(mv) + Math.abs(u.y - (u.py ?? u.y)) > .05;
+  if (Math.abs(mv) > .05) u.face = mv > 0 ? 1 : -1;
+  u.px = u.x; u.py = u.y;
+  const f = u.face, x = u.x, y = u.y + 6;
+  const step = u.moving && !hot ? Math.sin(u.bob * 9) : 0, bounce = Math.abs(step) * 2;
+  const body = '#8e5bd6', dark = '#6a3fb0', belly = '#cdb0ff', spike = '#59f08f';
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(x, y + 4, 34, 9, 0, 0, 7); g.fill();
+  // tail
+  g.fillStyle = dark; g.beginPath();
+  g.moveTo(x - 12 * f, y - 30 - bounce); g.quadraticCurveTo(x - 40 * f, y - 26, x - 52 * f, y - 8 + step * 3);
+  g.quadraticCurveTo(x - 34 * f, y - 14, x - 10 * f, y - 14 - bounce); g.fill();
+  // legs
+  for (const [lx, ph, col] of [[-9, step, dark], [9, -step, body]]) {
+    g.fillStyle = col; rr(x + lx * f - 6 + ph * 4 * f, y - 20 - bounce, 12, 22 + bounce, 5); g.fill();
+    g.fillStyle = '#f3e6ff'; g.fillRect(x + lx * f - 6 + ph * 4 * f + (f > 0 ? 8 : 0), y - 1, 4, 3);
   }
+  const by = y - 30 - bounce;
+  // body + spikes + spots
+  for (let k = 0; k < 4; k++) {
+    const sx = x + (-14 + k * 8) * f, sy = by - 13 + Math.abs(k - 1.5) * 2;
+    g.fillStyle = spike; g.beginPath(); g.moveTo(sx - 4, sy + 3); g.lineTo(sx, sy - 9); g.lineTo(sx + 4, sy + 3); g.fill();
+  }
+  g.fillStyle = body; g.beginPath(); g.ellipse(x, by, 24, 16, 0, 0, 7); g.fill();
+  g.fillStyle = belly; g.beginPath(); g.ellipse(x + 5 * f, by + 6, 14, 8, 0, 0, 7); g.fill();
+  g.fillStyle = dark; circle(x - 10 * f, by - 5, 3.5); g.fill(); circle(x - 2 * f, by - 9, 2.5); g.fill();
+  // little arm
+  g.strokeStyle = dark; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + 16 * f, by + 2); g.lineTo(x + 24 * f, by + 6 + step * 2); g.stroke(); g.lineCap = 'butt';
+  // neck + head
+  const hx = x + 26 * f, hy = by - 22;
+  g.fillStyle = body; g.beginPath(); g.moveTo(x + 10 * f, by - 8); g.lineTo(hx - 4 * f, hy + 4); g.lineTo(hx + 4 * f, hy + 12); g.lineTo(x + 20 * f, by + 2); g.fill();
+  // antennae with glowing tips
+  for (const [ax, ay, c] of [[-6, -26, '#5bf6ff'], [4, -30, '#ff5be0']]) {
+    g.strokeStyle = dark; g.lineWidth = 2.5; g.beginPath(); g.moveTo(hx + ax * .4 * f, hy - 8); g.lineTo(hx + ax * f, hy + ay + Math.sin(clock * 5 + ax) * 2); g.stroke();
+    g.fillStyle = Math.floor(clock * 3 + ax) % 2 ? c : '#fff'; circle(hx + ax * f, hy + ay + Math.sin(clock * 5 + ax) * 2, 4); g.fill();
+  }
+  g.fillStyle = body; g.beginPath(); g.ellipse(hx + 4 * f, hy, 18, 12, 0, 0, 7); g.fill();
+  // mouth: opens wide when it spots someone
+  const open = hot ? 7 + Math.sin(clock * 25) * 2 : 1.5;
+  g.fillStyle = hot ? '#b3122e' : dark; g.beginPath(); g.ellipse(hx + 12 * f, hy + 5, 9, open, 0, 0, 7); g.fill();
+  g.fillStyle = '#fff';
+  for (let k = 0; k < 3; k++) { const tx = hx + (6 + k * 5) * f; g.beginPath(); g.moveTo(tx - 2, hy + 5 - open * .6); g.lineTo(tx, hy + 9 - open * .6); g.lineTo(tx + 2, hy + 5 - open * .6); g.fill(); }
+  // one big alien eye
+  g.fillStyle = '#fff'; circle(hx + 2 * f, hy - 4, 7); g.fill();
+  g.fillStyle = hot ? '#ff3030' : '#2ad46a'; circle(hx + 4 * f, hy - 4, 4); g.fill();
+  g.fillStyle = '#111'; circle(hx + 5 * f, hy - 4, 2); g.fill();
   if (u.state === 'alert') {
     const k = 1 + Math.sin(clock * 20) * .15;
-    txt('!', x, y - 34, 30 * k, '#ff4040', 'center', '#fff');
+    txt('ROAR!', hx, hy - 44, 18 * k, '#ff4040', 'center', '#fff');
   }
 }
 function drawWeather(dt) {
@@ -858,7 +895,7 @@ function drawHUD() {
     if (net.role !== 'local' && i === net.myId) txt('YOU', x + 18, HUD - 8, 9, '#fff');
     if (p.left) { txt('👋 left', x + 92, HUD / 2 - 2, 16, '#aab4dd'); return; }
     if (p.state === 'safe') { txt('✅ SAFE!', x + 92, HUD / 2 - 2, 17, '#8affb5'); return; }
-    if (p.state === 'beamed') { txt('🛸 beamed…', x + 92, HUD / 2 - 2, 16, '#ffb0b0'); return; }
+    if (p.state === 'beamed') { txt('🦖 caught…', x + 92, HUD / 2 - 2, 16, '#ffb0b0'); return; }
     icons.forEach(([k, ch], j) => {
       const c = p.inv[k];
       g.globalAlpha = c > 0 ? 1 : .22;
@@ -930,13 +967,13 @@ function panel(x, y, w, h) { g.fillStyle = 'rgba(20,26,60,.92)'; rr(x, y, w, h, 
 function drawMenu() {
   overlay(.66);
   const bob = Math.sin(clock * 2) * 6;
-  emo('🛸', W / 2 - 300, 92 + bob, 60); emo('🏠', W / 2 + 300, 96, 56);
+  emo('🦖', W / 2 - 300, 92 + bob, 60); emo('🏠', W / 2 + 300, 96, 56);
   txt('SHELTER DASH', W / 2, 92, 72, '#ffd23f', 'center', '#2b1b55');
-  txt('Aliens have landed! Sneak past the UFO lights and find a shelter!', W / 2, 152, 22, '#dfe6ff');
+  txt('Alien dinosaurs have landed! Sneak past them and find a shelter!', W / 2, 152, 22, '#dfe6ff');
   panel(70, 190, 560, 470);
   txt('HOW TO PLAY', 350, 225, 24, '#8affb5');
   const lines = [
-    ['🔦', 'Stay out of the UFO lights or you get beamed up!'],
+    ['🦖', 'Stay out of the dinos\' purple circles, or they catch you!'],
     ['🌳', 'Hide in a bush, or press action to hide in a 📦 box.'],
     ['🍎💧', 'You need food AND water to enter a shelter.'],
     ['☔🧥', 'Umbrella and coat keep you fast in storms and snow.'],
@@ -1023,8 +1060,8 @@ function drawEnd() {
     if (net.role === 'guest') guestWait(490);
     else button(W / 2 - 150, 470, 300, 64, `LEVEL ${level + 1} ▶`, () => nextLevel(), { on: true, col: '#5bf08a', size: 28 });
   } else {
-    txt('TIME\'S UP! 🛸', W / 2, 230, 48, '#ff9a9a', 'center', '#300');
-    txt('The mothership arrived before everyone got to a shelter.', W / 2, 300, 20, '#dfe6ff');
+    txt('TIME\'S UP! 🦖', W / 2, 230, 48, '#ff9a9a', 'center', '#300');
+    txt('The alien dino army arrived before everyone got to a shelter.', W / 2, 300, 20, '#dfe6ff');
     txt('Tip: hide in bushes and grab 🍎 + 💧 on the way!', W / 2, 340, 20, '#dfe6ff');
     if (net.role === 'guest') guestWait(460);
     else {
